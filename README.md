@@ -64,7 +64,7 @@ The CLI validates the selected table before running these operations in order.
    at the destination and in parent directories inside the new worktree.
 3. `steps` lists non-empty shell commands. Each runs in a separate `/bin/sh`
    process in the worktree. For compatibility, commands receive
-   `HERDR_MAIN_REPO`, `HERDR_WORKTREE` and `HERDR_BRANCH`. The branch variable
+   `WORKTREE_SETUP_MAIN_REPO`, `WORKTREE_SETUP_PATH` and `WORKTREE_SETUP_BRANCH`. The branch variable
    is empty when you omit the second argument.
 
 ## Exit status and hooks
@@ -74,7 +74,7 @@ failure. For a selected table with a `steps` key, it also records progress
 in the existing per-worktree marker. Find it from the checkout with:
 
 ```bash
-git rev-parse --path-format=absolute --git-path herdr-worktree-setup
+git rev-parse --path-format=absolute --git-path worktree-setup
 ```
 
 Each update atomically replaces the file with a single line:

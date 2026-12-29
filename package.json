@@ -1,5 +1,5 @@
 {
-  "name": "herdr-worktree-setup-checks",
+  "name": "worktree-setup-checks",
   "private": true,
   "scripts": {
     "lint:anti-slop": "oxlint setup.ts tools/valibot-entry.ts",
