@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/herdr-worktree-release-test.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/worktree-release-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 bash "$ROOT/tools/package-cli.sh" "$WORK/cli.tar.gz"

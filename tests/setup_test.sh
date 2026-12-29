@@ -3,7 +3,7 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CLI="${CLI_UNDER_TEST:-$ROOT/setup.ts}"
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/herdr-worktree-setup-test.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/worktree-setup-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
 fail() {
@@ -29,7 +29,7 @@ new_repository() {
 }
 
 setup_status_path() {
-  git -C "$1" rev-parse --path-format=absolute --git-path herdr-worktree-setup
+  git -C "$1" rev-parse --path-format=absolute --git-path worktree-setup
 }
 
 run_setup() {
@@ -47,7 +47,7 @@ test_configured_setup() {
 [projects."github.com/membranehq/platform"]
 fresh-base = false
 copy = [".env"]
-steps = ["printf '%s' \"$HERDR_BRANCH\" > setup-ran"]
+steps = ["printf '%s' \"$WORKTREE_SETUP_BRANCH\" > setup-ran"]
 TOML
 
   run_setup "$config" "$worktree" feature >/dev/null
@@ -63,7 +63,7 @@ test_running_setup_status() {
   git -C "$main" worktree add --quiet -b feature "$worktree"
   cat > "$config/config.toml" <<'TOML'
 [projects."github.com/membranehq/platform"]
-steps = ["status=$(git rev-parse --path-format=absolute --git-path herdr-worktree-setup); if [ -f \"$status\" ]; then cat \"$status\" > setup-status-during; else : > setup-status-missing; fi; printf '%s\\n' \"$PPID\" > setup-shell-parent"]
+steps = ["status=$(git rev-parse --path-format=absolute --git-path worktree-setup); if [ -f \"$status\" ]; then cat \"$status\" > setup-status-during; else : > setup-status-missing; fi; printf '%s\\n' \"$PPID\" > setup-shell-parent"]
 TOML
 
   local before after running_line shell_parent running_pid running_time
@@ -337,7 +337,7 @@ test_default_config_without_branch() {
   mkdir -p "$home/.config/worktree-setup"
   cat > "$home/.config/worktree-setup/config.toml" <<'TOML'
 [projects."github.com/membranehq/platform"]
-steps = ['printf "%s/%s" "$HERDR_BRANCH" "${SETUP_FROM_ENV_FILE:-clean}" > result']
+steps = ['printf "%s/%s" "$WORKTREE_SETUP_BRANCH" "${SETUP_FROM_ENV_FILE:-clean}" > result']
 TOML
   echo 'SETUP_FROM_ENV_FILE=unexpected' > "$worktree/.env"
   echo 'preload = ["./preload.ts"]' > "$worktree/bunfig.toml"

@@ -88,7 +88,7 @@ function setupStatusPath(worktree: string): string {
     "rev-parse",
     "--path-format=absolute",
     "--git-path",
-    "herdr-worktree-setup",
+    "worktree-setup",
   );
 
   if (!marker.ok || !marker.stdout) {
@@ -296,9 +296,9 @@ function runSteps(worktree: string, mainRepo: string, branch: string, steps: Pro
 
   const env = {
     ...process.env,
-    HERDR_MAIN_REPO: mainRepo,
-    HERDR_WORKTREE: worktree,
-    HERDR_BRANCH: branch,
+    WORKTREE_SETUP_MAIN_REPO: mainRepo,
+    WORKTREE_SETUP_PATH: worktree,
+    WORKTREE_SETUP_BRANCH: branch,
   };
 
   for (const step of steps) {
