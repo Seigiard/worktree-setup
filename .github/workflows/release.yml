@@ -19,10 +19,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: make lint
-      - name: Package plugin
+      - name: Package CLI
         run: |
           archive="herdr-worktree-setup-${GITHUB_REF_NAME}.tar.gz"
-          bash tools/package-plugin.sh "$archive"
+          bash tools/package-cli.sh "$archive"
           sha256sum "$archive" > "$archive.sha256"
       - name: Publish release
         env:
