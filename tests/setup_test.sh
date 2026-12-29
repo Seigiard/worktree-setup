@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-PLUGIN="${PLUGIN_UNDER_TEST:-$ROOT/setup.ts}"
+CLI="${CLI_UNDER_TEST:-$ROOT/setup.ts}"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/herdr-worktree-setup-test.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -33,10 +33,9 @@ setup_status_path() {
 }
 
 run_setup() {
-  local config="$1" worktree="$2" branch="$3"
-  HERDR_PLUGIN_CONFIG_DIR="$config" \
-    HERDR_PLUGIN_EVENT_JSON="{\"data\":{\"worktree\":{\"path\":\"$worktree\",\"branch\":\"$branch\"}}}" \
-    bun "$PLUGIN"
+  local config="$1"
+  shift
+  WORKTREE_SETUP_CONFIG_DIR="$config" "$CLI" "$@"
 }
 
 test_configured_setup() {
@@ -126,7 +125,7 @@ TOML
   local status exit_code
   status="$(setup_status_path "$worktree")"
   if run_setup "$config" "$worktree" feature >/dev/null 2>&1; then
-    fail 'a failed setup step must fail the plugin'
+    fail 'a failed setup step must fail the CLI'
   else
     exit_code=$?
   fi
@@ -135,7 +134,7 @@ TOML
   [[ $(wc -l < "$status") -eq 1 ]] || fail 'failed setup status has exactly one line'
   [[ $(<"$status") =~ ^done\ 7\ [0-9]+$ ]] || fail 'a failed setup step records done 7'
   [[ ! -e "$worktree/later-step" ]] || fail 'a failed setup step prevents later steps'
-  pass 'failed setup steps record their exit code and stop the plugin'
+  pass 'failed setup steps record their exit code and stop the CLI'
 }
 
 test_signal_killed_step_records_setup_status() {
@@ -151,7 +150,7 @@ TOML
   local status output exit_code
   status="$(setup_status_path "$worktree")"
   if output="$(run_setup "$config" "$worktree" feature 2>&1)"; then
-    fail 'a signal-killed setup step must fail the plugin'
+    fail 'a signal-killed setup step must fail the CLI'
   else
     exit_code=$?
   fi
@@ -178,7 +177,7 @@ TOML
   local status exit_code
   status="$(setup_status_path "$worktree")"
   if run_setup "$config" "$worktree" feature >/dev/null 2>&1; then
-    fail 'a setup exception must fail the plugin'
+    fail 'a setup exception must fail the CLI'
   else
     exit_code=$?
   fi
@@ -244,6 +243,10 @@ test_fresh_base() {
 fresh-base = true
 TOML
 
+  run_setup "$config" "$worktree" >/dev/null
+  [[ $(git -C "$worktree" rev-parse HEAD) == "$old" ]] || fail 'path-only setup preserves the chosen base'
+  run_setup "$config" "$worktree" other >/dev/null
+  [[ $(git -C "$worktree" rev-parse HEAD) == "$old" ]] || fail 'a mismatched branch cannot reset the checkout'
   run_setup "$config" "$worktree" feature >/dev/null
   [[ $(git -C "$worktree" rev-parse HEAD) == "$expected" ]] || fail 'fresh-base resets an eligible new branch'
   [[ ! -e "$(setup_status_path "$worktree")" ]] || fail 'a project without steps has no setup status file'
@@ -252,25 +255,22 @@ TOML
   pass 'fresh-base resets only eligible untouched branches'
 }
 
-test_invalid_events() {
-  local event output status
-  for event in 'null' '{}' '{"data":{"worktree":{"path":""}}}' '{"data":{"worktree":{"path":42}}}'; do
-    if output="$(HERDR_PLUGIN_EVENT_JSON="$event" bun "$PLUGIN" 2>&1)"; then
-      fail "invalid event must fail: $event"
-    else
-      status=$?
-    fi
-    [[ "$status" == 1 ]] || fail 'invalid event returns status 1'
-    [[ "$output" == '[worktree-setup] error: worktree.created event has no worktree path' ]] || fail 'invalid event reports the missing path'
-  done
-  if output="$(HERDR_PLUGIN_EVENT_JSON='{' bun "$PLUGIN" 2>&1)"; then
-    fail 'malformed JSON must fail'
+assert_usage_error() {
+  local output exit_code
+  if output="$("$CLI" "$@" 2>&1)"; then
+    fail 'invalid arguments must fail'
   else
-    status=$?
+    exit_code=$?
   fi
-  [[ "$status" == 1 ]] || fail 'malformed JSON returns status 1'
-  [[ "$output" == '[worktree-setup] error: invalid HERDR_PLUGIN_EVENT_JSON: '* ]] || fail 'malformed JSON reports the JSON boundary'
-  pass 'invalid event values and malformed JSON fail at the input boundary'
+  [[ "$exit_code" == 2 ]] || fail 'invalid arguments return status 2'
+  [[ "$output" == 'usage: worktree-setup <worktree-path> [branch]' ]] || fail 'invalid arguments show usage'
+}
+
+test_invalid_arguments() {
+  assert_usage_error
+  assert_usage_error ""
+  assert_usage_error "$WORK" feature extra
+  pass 'missing and empty paths and excess arguments show usage'
 }
 
 test_invalid_policy() {
@@ -330,19 +330,26 @@ test_copy_destination_symlinks() {
   pass 'copy rejects dangling destination symlinks and symlink ancestors'
 }
 
-test_detached_event() {
-  local main="$WORK/detached/main" config="$WORK/detached/config"
+test_default_config_without_branch() {
+  local main="$WORK/default/main" home="$WORK/default/home" worktree="$WORK/default/new worktree"
   new_repository "$main" git@github.com:membranehq/platform.git
-  mkdir -p "$config"
-  printf '[projects."github.com/membranehq/platform"]\nsteps = ["printf %%s \\\"$HERDR_BRANCH\\\" > branch-value"]\n' > "$config/config.toml"
-  local branch
-  for branch in '' ',"branch":42' ',"branch":null'; do
-    rm -f "$main/branch-value"
-    HERDR_PLUGIN_CONFIG_DIR="$config" HERDR_PLUGIN_EVENT_JSON="{\"data\":{\"worktree\":{\"path\":\"$main\"$branch}}}" bun "$PLUGIN" >/dev/null
-    [[ -f "$main/branch-value" ]] || fail 'detached event runs the configured step'
-    [[ $(<"$main/branch-value") == '' ]] || fail 'missing or invalid branch becomes detached'
-  done
-  pass 'missing and non-string branches remain detached events'
+  git -C "$main" worktree add --quiet -b feature "$worktree"
+  mkdir -p "$home/.config/worktree-setup"
+  cat > "$home/.config/worktree-setup/config.toml" <<'TOML'
+[projects."github.com/membranehq/platform"]
+steps = ['printf "%s/%s" "$HERDR_BRANCH" "${SETUP_FROM_ENV_FILE:-clean}" > result']
+TOML
+  echo 'SETUP_FROM_ENV_FILE=unexpected' > "$worktree/.env"
+  echo 'preload = ["./preload.ts"]' > "$worktree/bunfig.toml"
+  echo 'await Bun.write("preloaded", "unexpected");' > "$worktree/preload.ts"
+  (
+    cd "$worktree"
+    unset WORKTREE_SETUP_CONFIG_DIR SETUP_FROM_ENV_FILE
+    HOME="$home" "$CLI" "$worktree" >/dev/null
+  )
+  [[ $(<"$worktree/result") == /clean ]] || fail 'default policy runs without branch or worktree .env'
+  [[ ! -e "$worktree/preloaded" ]] || fail 'setup must ignore worktree bunfig.toml'
+  pass 'path-only invocation loads the home policy and ignores checkout startup files'
 }
 
 if (( $# > 0 )); then
@@ -360,6 +367,6 @@ else
   test_fresh_base
   test_copy_destination_symlinks
   test_invalid_policy
-  test_invalid_events
-  test_detached_event
+  test_invalid_arguments
+  test_default_config_without_branch
 fi

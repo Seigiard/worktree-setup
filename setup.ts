@@ -1,4 +1,4 @@
-#!/usr/bin/env bun
+#!/usr/bin/env -S bun --config=/dev/null --no-env-file
 
 import {
   copyFileSync,
@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
-import { constants as osConstants } from "node:os";
+import { constants as osConstants, homedir } from "node:os";
 import { spawnSync } from "node:child_process";
 import {
   array,
@@ -22,7 +22,6 @@ import {
   parse,
   pipe,
   record,
-  safeParse,
   string,
   unknown,
   type InferOutput,
@@ -44,15 +43,6 @@ class SetupStepError extends Error {
     this.name = "SetupStepError";
   }
 }
-
-const worktreeEvent = object({
-  data: object({
-    worktree: object({
-      path: pipe(string(), nonEmpty()),
-      branch: fallback(string(), ""),
-    }),
-  }),
-});
 
 const configuration = object({ projects: optional(record(string(), unknown())) });
 
@@ -114,26 +104,15 @@ function recordSetupStatus(marker: string, status: string): void {
   renameSync(temporary, marker);
 }
 
-function eventWorktree() {
-  const raw = process.env.HERDR_PLUGIN_EVENT_JSON;
+function parseArguments() {
+  const [worktree, branch = "", extra] = process.argv.slice(2);
 
-  if (!raw) throw new Error("HERDR_PLUGIN_EVENT_JSON is not set");
-
-  let event;
-
-  try {
-    event = JSON.parse(raw);
-  } catch (error) {
-    throw new Error(`invalid HERDR_PLUGIN_EVENT_JSON: ${String(error)}`);
+  if (!worktree || extra !== undefined) {
+    process.stderr.write("usage: worktree-setup <worktree-path> [branch]\n");
+    process.exit(2);
   }
 
-  const decoded = safeParse(worktreeEvent, event);
-
-  if (!decoded.success) {
-    throw new Error("worktree.created event has no worktree path");
-  }
-
-  return decoded.output.data.worktree;
+  return { path: resolve(worktree), branch };
 }
 
 function mainRepository(worktree: string): string {
@@ -167,9 +146,7 @@ function repositoryKey(mainRepo: string): string {
 }
 
 function loadProject(key: string): ProjectConfig | undefined {
-  const configDir = process.env.HERDR_PLUGIN_CONFIG_DIR;
-
-  if (!configDir) throw new Error("HERDR_PLUGIN_CONFIG_DIR is not set");
+  const configDir = process.env.WORKTREE_SETUP_CONFIG_DIR || resolve(homedir(), ".config/worktree-setup");
   const path = resolve(configDir, "config.toml");
   const parsed = parse(configuration, Bun.TOML.parse(readFileSync(path, "utf8")));
   const project = parsed.projects?.[key];
@@ -181,7 +158,15 @@ function loadProject(key: string): ProjectConfig | undefined {
 
 function refreshFreshBranch(worktree: string, branch: string): void {
   if (!branch) {
-    log("fresh-base skipped: detached worktree");
+    log("fresh-base skipped: no branch supplied");
+
+    return;
+  }
+
+  const current = git(worktree, "symbolic-ref", "--quiet", "HEAD");
+
+  if (!current.ok || current.stdout !== `refs/heads/${branch}`) {
+    log(`fresh-base skipped: ${branch} is not checked out`);
 
     return;
   }
@@ -333,7 +318,7 @@ function runSteps(worktree: string, mainRepo: string, branch: string, steps: Pro
 }
 
 function main(): void {
-  const worktree = eventWorktree();
+  const worktree = parseArguments();
   const mainRepo = mainRepository(worktree.path);
   const key = repositoryKey(mainRepo);
   const project = loadProject(key);
